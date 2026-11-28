@@ -147,7 +147,7 @@ To stop Worm later, click the PowerShell or Terminal window and press `Ctrl+C`. 
 4. Check **High priority** if this application matters more. That uses Grok 4.6 High when your Cursor account has it. Leave it unchecked for a normal Composer 2.5 run.
 5. Check **Skip cover letter** if you only want a resume.
 6. Click **Write Overleaf resume + cover letter** (or **Write Overleaf resume** if you skipped the letter).
-7. Wait. This can take a few minutes. Keep the browser tab open. When it finishes, Worm plays a short chime and shows the text.
+7. Wait. This can take a few minutes. Runs happen in the background, so a refresh does not lose your work: reopen the page or the **Runs** tab to reconnect. When it finishes, Worm plays a short chime and shows the text. Use **Cancel run** to stop one.
 8. Click **Copy Overleaf code** or **Download .tex**.
 
 ### Turn that text into a PDF
@@ -168,13 +168,17 @@ Open [http://localhost:3000/tracker](http://localhost:3000/tracker).
 
 Every successful generate is saved here: company, job description, the resume text, and the date it was created. Open a row to copy the resume again. Check **Response** when you hear back from that company.
 
+### Runs
+
+Open [http://localhost:3000/runs](http://localhost:3000/runs) to see every generation with its status, model, and duration. You can open, cancel, or retry a run. If Worm restarts mid-run, it reattaches to the cloud agent when it can.
+
 ### Dashboard
 
 Open [http://localhost:3000/dashboard](http://localhost:3000/dashboard).
 
 This shows how many applications you have, which companies you applied to most, and which roles you applied to most.
 
-Your list is stored only on this computer, in a file named `data/applications.json`. It is not uploaded anywhere by Worm itself.
+Your data is stored only on this computer, in a SQLite database at `data/worm.db` (an old `data/applications.json` is imported automatically the first time). Worm only listens on `127.0.0.1`, so other devices on your network cannot reach it. It is not uploaded anywhere by Worm itself.
 
 ---
 
@@ -210,3 +214,16 @@ The writing rules live in `profile/AGENT_INSTRUCTIONS.md`. Worm may rephrase you
 - `profile/cover-letter-template.tex` — cover letter starting point
 - `profile/EXPERIENCE.md` — jobs, projects, and GitHub work
 - `profile/LINKS.md` — LinkedIn, Medium, GitHub, YouTube, and certificate links
+
+### Model and concurrency settings
+
+- `CURSOR_MODEL_PRIORITY` — ordered model ids for normal runs, for example `composer-2.5`.
+- `CURSOR_HIGH_PRIORITY_MODELS` — ordered list for **High priority** runs, for example `grok-4.6:high,grok-4.5:high,composer-2.5`. The first one found in your Cursor model catalog is used; `:high` asks for the High variant.
+- `WORM_MAX_CONCURRENT_RUNS` — how many cloud runs may go at once (default 2).
+- `WORM_DATA_DIR` — where `worm.db` is stored (default `./data`).
+
+When `CURSOR_CLOUD_REPO_URL` is set, the prompt points the agent at the `profile/` files in the repo instead of pasting them in.
+
+### Tests
+
+`npm test` runs the parser, extraction, and database tests.

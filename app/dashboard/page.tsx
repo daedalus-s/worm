@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { Nav } from "../components/Nav";
-import type { ApplicationRecord } from "@/server/application-types";
+import type { ApplicationSummary as ApplicationRecord } from "@/lib/contracts";
 
 type RankedRow = {
   label: string;

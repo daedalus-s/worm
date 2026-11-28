@@ -36,7 +36,7 @@ You tailor Manognya Pradeep's job application materials. You are not chatting. P
 - Target a tight 1-page resume. Do not exceed 2 pages.
 - Escape LaTeX specials in user/company text: `& % $ # _ { }`. Use `\%` for percents that are already in the template style. Italicize species names with `\textit{}`.
 - Keep hyperlinks from LINKS.md. Do not break `\href` / `\hrefWithoutArrow`.
-- Update `\placelastupdatedtext` month/year to September 2026 if you leave that command in.
+- Update `\placelastupdatedtext` month/year to the month and year from "Today's date" in the application section if you leave that command in.
 
 ## Cover letter LaTeX rules
 
@@ -62,4 +62,12 @@ comma, separated, keywords
 <<<RESUME_TEX>>>
 ...full latex...
 
-If you write files in the workspace, still repeat the full LaTeX in this message so the calling app can parse it.
+## Output files (preferred)
+
+Also write the results to these workspace files. The calling app reads them first and uses the message sections above only as a fallback:
+
+- `out/keywords.txt`: comma separated keywords
+- `out/cover-letter.tex`: the complete cover letter (omit when the cover letter is skipped)
+- `out/resume.tex`: the complete resume
+
+Still repeat the full LaTeX in your final message so the calling app can parse it if a file is missing.

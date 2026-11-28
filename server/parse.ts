@@ -1,8 +1,6 @@
-export type TailoredOutput = {
-  keywords: string[];
-  resumeTex: string;
-  coverLetterTex: string;
-};
+import type { TailoredOutput } from "@/lib/contracts";
+
+export type { TailoredOutput };
 
 const MARKERS = {
   keywords: "<<<KEYWORDS>>>",
