@@ -1,43 +1,12 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import type { ProgressEvent, TailoredOutput } from "@/lib/contracts";
+import { copyText, downloadTex, subscribeToRun } from "@/lib/client-utils";
 import { Nav } from "./components/Nav";
 import { playCompletionSound, unlockCompletionSound } from "./lib/completion-sound";
 
-type ProgressEvent =
-  | { type: "log"; message: string }
-  | { type: "agent"; agentId: string; runId?: string }
-  | { type: "status"; status: string }
-  | { type: "tool"; name: string; status: string }
-  | { type: "done"; output: TailoredOutput; agentId: string; runId: string }
-  | { type: "error"; message: string };
-
-type TailoredOutput = {
-  keywords: string[];
-  resumeTex: string;
-  coverLetterTex: string;
-};
-
 type Tab = "resume" | "cover";
-
-function downloadTex(filename: string, contents: string) {
-  const blob = new Blob([contents], { type: "text/plain;charset=utf-8" });
-  const url = URL.createObjectURL(blob);
-  const anchor = document.createElement("a");
-  anchor.href = url;
-  anchor.download = filename;
-  anchor.click();
-  URL.revokeObjectURL(url);
-}
-
-async function copyText(text: string): Promise<boolean> {
-  try {
-    await navigator.clipboard.writeText(text);
-    return true;
-  } catch {
-    return false;
-  }
-}
 
 export default function HomePage() {
   const [jobDescription, setJobDescription] = useState("");
@@ -66,6 +35,32 @@ export default function HomePage() {
     });
   }
 
+  const unsubscribeRef = useRef<(() => void) | null>(null);
+
+  function attachToRun(id: string) {
+    unsubscribeRef.current?.();
+    setRunId(id);
+    setRunning(true);
+    setError(null);
+    setOutput(null);
+    setLog([]);
+    unsubscribeRef.current = subscribeToRun(
+      id,
+      handleEvent,
+      () => {
+        setRunning(false);
+        unsubscribeRef.current = null;
+      },
+    );
+  }
+
+  useEffect(() => {
+    const existing = new URLSearchParams(window.location.search).get("run");
+    if (existing) attachToRun(existing);
+    return () => unsubscribeRef.current?.();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   async function onGenerate(event: React.FormEvent) {
     event.preventDefault();
     setRunning(true);
@@ -78,7 +73,7 @@ export default function HomePage() {
     void unlockCompletionSound();
 
     try {
-      const response = await fetch("/api/generate", {
+      const response = await fetch("/api/runs", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -95,33 +90,18 @@ export default function HomePage() {
         throw new Error(payload?.error || `Request failed (${response.status}).`);
       }
 
-      const reader = response.body?.getReader();
-      if (!reader) throw new Error("The browser could not stream the agent response.");
-
-      const decoder = new TextDecoder();
-      let buffer = "";
-
-      while (true) {
-        const { value, done } = await reader.read();
-        if (done) break;
-        buffer += decoder.decode(value, { stream: true });
-        const chunks = buffer.split("\n\n");
-        buffer = chunks.pop() ?? "";
-
-        for (const chunk of chunks) {
-          const line = chunk
-            .split("\n")
-            .find((entry) => entry.startsWith("data: "));
-          if (!line) continue;
-          const eventPayload = JSON.parse(line.slice(6)) as ProgressEvent;
-          handleEvent(eventPayload);
-        }
-      }
+      const payload = (await response.json()) as { run: { id: string } };
+      window.history.replaceState(null, "", `?run=${payload.run.id}`);
+      attachToRun(payload.run.id);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Something went wrong.");
-    } finally {
       setRunning(false);
     }
+  }
+
+  async function onCancel() {
+    if (!runId) return;
+    await fetch(`/api/runs/${runId}/cancel`, { method: "POST" }).catch(() => undefined);
   }
 
   function handleEvent(event: ProgressEvent) {
@@ -223,6 +203,11 @@ export default function HomePage() {
                 ? "Write Overleaf resume"
                 : "Write Overleaf resume + cover letter"}
           </button>
+          {running && runId ? (
+            <button type="button" className="ghost" onClick={() => void onCancel()}>
+              Cancel run
+            </button>
+          ) : null}
           <label className="priority-check">
             <input
               type="checkbox"

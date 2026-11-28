@@ -5,36 +5,47 @@ import {
   type ModelListItem,
   type ModelParameterValue,
   type ModelSelection,
+  type Run,
+  type SDKAgent,
   type SDKMessage,
 } from "@cursor/sdk";
-import { parseAgentOutput, type TailoredOutput } from "./parse";
+import type { ProgressEvent, TailoredOutput } from "@/lib/contracts";
+import { extractOutput } from "./extract";
+
+export type { ProgressEvent } from "@/lib/contracts";
 
 export type TailoringResult = TailoredOutput & {
   agentId: string;
   runId: string;
 };
 
-export type ProgressEvent =
-  | { type: "log"; message: string }
-  | { type: "agent"; agentId: string; runId?: string }
-  | { type: "status"; status: string }
-  | { type: "tool"; name: string; status: string }
-  | { type: "done"; output: TailoredOutput; agentId: string; runId: string }
-  | { type: "error"; message: string; retryable?: boolean };
+export class TailoringError extends Error {
+  constructor(
+    message: string,
+    readonly retryable = false,
+  ) {
+    super(message);
+    this.name = "TailoringError";
+  }
+}
 
 const DEFAULT_MODEL = "composer-2.5";
-const HIGH_PRIORITY_MODEL = "grok-4.6";
 const CATALOG_TTL_MS = 10 * 60 * 1000;
 
-type ResolvedModel = {
-  model: ModelSelection;
-  label: string;
-};
+export type ResolvedModel = { model: ModelSelection; label: string };
+
+type PriorityEntry = { id: string; preferHigh: boolean };
 
 let catalogCache: { at: number; items: ModelListItem[] } | null = null;
 
-function envId(name: string, fallback: string): string {
-  return process.env[name]?.trim() || fallback;
+export function requireApiKey(): string {
+  const apiKey = process.env.CURSOR_API_KEY?.trim();
+  if (!apiKey) {
+    throw new TailoringError(
+      "Missing CURSOR_API_KEY. Create a user key at https://cursor.com/dashboard/api and put it in .env.local.",
+    );
+  }
+  return apiKey;
 }
 
 async function loadCatalog(apiKey: string): Promise<ModelListItem[]> {
@@ -77,15 +88,11 @@ function pickVariant(
         bestScore = score;
       }
     }
-    if (bestScore > 0) {
-      return { params: best.params, label: best.displayName };
-    }
+    if (bestScore > 0) return { params: best.params, label: best.displayName };
   }
 
   const fallback = variants.find((variant) => variant.isDefault) ?? variants[0];
-  if (fallback) {
-    return { params: fallback.params, label: fallback.displayName };
-  }
+  if (fallback) return { params: fallback.params, label: fallback.displayName };
 
   if (preferHigh) {
     const effort = model.parameters?.find((parameter) => parameter.id === "effort");
@@ -95,99 +102,78 @@ function pickVariant(
     if (high) params.push({ id: "effort", value: high.value });
     const fastTrue = fast?.values.find((value) => value.value === "true");
     if (fastTrue) params.push({ id: "fast", value: fastTrue.value });
-    if (params.length) {
-      return { params, label: `${model.displayName || model.id} High` };
-    }
+    if (params.length) return { params, label: `${model.displayName || model.id} High` };
   }
 
   return { label: model.displayName || model.id };
 }
 
-function selectionFromModel(model: ModelListItem, preferHigh: boolean): ResolvedModel {
-  const picked = pickVariant(model, preferHigh);
-  return {
-    model: {
-      id: model.id,
-      ...(picked.params !== undefined ? { params: picked.params } : {}),
-    },
-    label: picked.label,
-  };
+/** "grok-4.6:high,composer-2.5" -> ordered entries. */
+export function parsePriorityList(value: string): PriorityEntry[] {
+  return value
+    .split(",")
+    .map((part) => part.trim())
+    .filter(Boolean)
+    .map((part) => {
+      const [id, flag] = part.split(":");
+      return { id: id.trim(), preferHigh: flag?.trim().toLowerCase() === "high" };
+    });
 }
 
-async function resolveModel(apiKey: string, highPriority: boolean): Promise<ResolvedModel> {
-  const defaultId = envId("CURSOR_MODEL", DEFAULT_MODEL);
-  const highId = envId("CURSOR_HIGH_PRIORITY_MODEL", HIGH_PRIORITY_MODEL);
+function priorityList(highPriority: boolean): PriorityEntry[] {
+  const env = process.env;
+  const base = env.CURSOR_MODEL?.trim() || DEFAULT_MODEL;
+  if (!highPriority) {
+    return parsePriorityList(env.CURSOR_MODEL_PRIORITY?.trim() || base);
+  }
+  const configured = env.CURSOR_HIGH_PRIORITY_MODELS?.trim();
+  if (configured) return parsePriorityList(configured);
+  const legacy = env.CURSOR_HIGH_PRIORITY_MODEL?.trim() || "grok-4.6";
+  return parsePriorityList(`${legacy}:high,grok-4.5:high,${base}`);
+}
 
+/** Pure selection over a catalog: the first priority entry the catalog has wins. */
+export function selectModel(
+  catalog: ModelListItem[],
+  entries: PriorityEntry[],
+): ResolvedModel | null {
+  for (const [index, entry] of entries.entries()) {
+    const found = findModel(catalog, entry.id);
+    if (!found) continue;
+    const picked = pickVariant(found, entry.preferHigh);
+    return {
+      model: {
+        id: found.id,
+        ...(picked.params !== undefined ? { params: picked.params } : {}),
+      },
+      label: index > 0 ? `${picked.label} (fallback)` : picked.label,
+    };
+  }
+  return null;
+}
+
+export async function resolveModel(apiKey: string, highPriority: boolean): Promise<ResolvedModel> {
+  const entries = priorityList(highPriority);
   let catalog: ModelListItem[] = [];
   try {
     catalog = await loadCatalog(apiKey);
   } catch {
-    // Fall through to a conservative hardcoded variant if discovery fails.
+    // Fall through to the first configured id if discovery fails.
   }
-
-  if (!highPriority) {
-    const found = findModel(catalog, defaultId);
-    if (found) return selectionFromModel(found, false);
-    return { model: { id: defaultId }, label: defaultId };
-  }
-
-  const grok =
-    findModel(catalog, highId) ||
-    catalog.find((model) => /^grok-4\.6\b/i.test(model.id)) ||
-    catalog.find((model) => /grok\s*4\.6/i.test(model.displayName || ""));
-  if (grok) return selectionFromModel(grok, true);
-
-  const grok45 =
-    findModel(catalog, "grok-4.5") ||
-    catalog.find((model) => /grok\s*4\.5/i.test(model.displayName || ""));
-  if (grok45) {
-    const resolved = selectionFromModel(grok45, true);
-    return { ...resolved, label: `${resolved.label} (Grok 4.6 not in catalog)` };
-  }
-
-  const router = findModel(catalog, "auto-smart");
-  if (router) {
-    const intelligence = router.variants?.find((variant) =>
-      /intelligence/i.test(variant.displayName),
-    );
-    if (intelligence) {
-      return {
-        model: { id: router.id, params: intelligence.params },
-        label: `${intelligence.displayName} (Grok 4.6 not in catalog)`,
-      };
-    }
-  }
-
-  const composer = findModel(catalog, defaultId);
-  if (composer) {
-    const resolved = selectionFromModel(composer, false);
-    return { ...resolved, label: `${resolved.label} (Grok 4.6 not in catalog)` };
-  }
-
-  // Last resort: include both effort and fast so the pair can match a Grok variant.
-  return {
-    model: {
-      id: highId,
-      params: [
-        { id: "effort", value: "high" },
-        { id: "fast", value: "true" },
-      ],
-    },
-    label: "Grok 4.6 High",
-  };
+  const selected = selectModel(catalog, entries);
+  if (selected) return selected;
+  const first = entries[0]?.id || DEFAULT_MODEL;
+  return { model: { id: first }, label: first };
 }
 
 function cloudOptions() {
   const repoUrl = process.env.CURSOR_CLOUD_REPO_URL?.trim();
   const startingRef = process.env.CURSOR_CLOUD_REPO_REF?.trim() || "main";
-
   return {
     repos: repoUrl ? [{ url: repoUrl, startingRef }] : [],
     autoCreatePR: false,
     skipReviewerRequest: true,
-    metadata: {
-      app: "worm-resume",
-    },
+    metadata: { app: "worm-resume" },
   };
 }
 
@@ -206,125 +192,133 @@ function describeEvent(event: SDKMessage): ProgressEvent | null {
   }
 }
 
-export async function runTailoringAgent(
-  prompt: string,
-  onProgress: (event: ProgressEvent) => void,
-  signal?: AbortSignal,
-  options: { highPriority?: boolean; skipCoverLetter?: boolean } = {},
-): Promise<TailoringResult> {
-  const apiKey = process.env.CURSOR_API_KEY?.trim();
-  if (!apiKey) {
-    throw new Error(
-      "Missing CURSOR_API_KEY. Create a user key at https://cursor.com/dashboard/api and put it in .env.local.",
+function wrapError(error: unknown): Error {
+  if (error instanceof CursorAgentError) {
+    const retryable = error.isRetryable === true;
+    const hint = retryable ? " This failure looks retryable." : "";
+    return new TailoringError(
+      `Could not reach the Cursor cloud agent: ${error.message}.${hint}`,
+      retryable,
     );
   }
+  return error instanceof Error ? error : new Error("Unknown agent error.");
+}
 
+export type StartedRun = {
+  agent: SDKAgent;
+  run: Run;
+  agentId: string;
+  cloudRunId: string;
+  modelLabel: string;
+};
+
+/** Create the cloud agent and send the prompt. IDs are available before streaming. */
+export async function startTailoringRun(
+  prompt: string,
+  options: { highPriority?: boolean } = {},
+): Promise<StartedRun> {
+  const apiKey = requireApiKey();
   const resolved = await resolveModel(apiKey, options.highPriority === true);
-  const model = resolved.model;
-  onProgress({
-    type: "log",
-    message: options.highPriority
-      ? `High-priority run: using ${resolved.label}…`
-      : process.env.CURSOR_CLOUD_REPO_URL
-        ? "Launching a Cursor cloud agent against the connected repo…"
-        : "Launching a no-repo Cursor cloud agent…",
-  });
-  if (options.skipCoverLetter) {
-    onProgress({ type: "log", message: "Cover letter skipped for this application." });
-  }
-
   try {
-    await using agent = await Agent.create({
+    const agent = await Agent.create({
       apiKey,
       name: options.highPriority ? "Resume tailor (high priority)" : "Resume tailor",
-      model,
+      model: resolved.model,
       cloud: cloudOptions(),
     });
-
-    onProgress({ type: "agent", agentId: agent.agentId });
-    onProgress({ type: "log", message: `Cloud agent ${agent.agentId} is running.` });
-
     const run = await agent.send(prompt);
-    onProgress({ type: "agent", agentId: agent.agentId, runId: run.id });
-
-    const cancel = async () => {
-      if (run.supports("cancel")) {
-        await run.cancel();
-      }
+    return {
+      agent,
+      run,
+      agentId: agent.agentId,
+      cloudRunId: run.id,
+      modelLabel: resolved.label,
     };
-    signal?.addEventListener("abort", () => {
-      void cancel();
-    });
+  } catch (error) {
+    throw wrapError(error);
+  }
+}
+
+/** Reattach to a run that was started by a previous process. */
+export async function reattachRun(
+  agentId: string,
+  cloudRunId: string,
+): Promise<{ agent: SDKAgent; run: Run }> {
+  const apiKey = requireApiKey();
+  try {
+    const agent = await Agent.resume(agentId, { apiKey });
+    const run = await Agent.getRun(cloudRunId, { runtime: "cloud", agentId, apiKey });
+    return { agent, run };
+  } catch (error) {
+    throw wrapError(error);
+  }
+}
+
+export async function cancelCloudRun(agentId: string, cloudRunId: string): Promise<void> {
+  const apiKey = requireApiKey();
+  await Agent.cancelRun(cloudRunId, { runtime: "cloud", agentId, apiKey });
+}
+
+/** Stream progress, wait for the result, and extract the documents. Closes the agent. */
+export async function collectRun(
+  started: { agent: SDKAgent; run: Run },
+  options: { skipCoverLetter?: boolean },
+  onProgress: (event: ProgressEvent) => void,
+  signal?: AbortSignal,
+): Promise<TailoringResult> {
+  const { agent, run } = started;
+  try {
+    const onAbort = () => {
+      if (run.supports("cancel")) void run.cancel().catch(() => undefined);
+    };
+    if (signal?.aborted) onAbort();
+    signal?.addEventListener("abort", onAbort, { once: true });
 
     if (run.supports("stream")) {
-      for await (const event of run.stream()) {
-        if (signal?.aborted) break;
-        const progress = describeEvent(event);
-        if (progress) onProgress(progress);
+      try {
+        for await (const event of run.stream()) {
+          if (signal?.aborted) break;
+          const progress = describeEvent(event);
+          if (progress) onProgress(progress);
+        }
+      } catch (error) {
+        if (!signal?.aborted) throw error;
       }
     }
 
     const result = await run.wait();
     if (result.status === "error") {
-      throw new Error(result.error?.message || `Cloud agent run ${result.id} failed.`);
+      throw new TailoringError(result.error?.message || `Cloud agent run ${result.id} failed.`);
     }
     if (result.status === "cancelled") {
-      throw new Error("The cloud agent run was cancelled.");
+      throw new TailoringError("The cloud agent run was cancelled.");
     }
 
-    let raw = result.result ?? "";
-    let output = parseAgentOutput(raw, { skipCoverLetter: options.skipCoverLetter });
+    const output = await extractOutput(agent, result.result ?? "", {
+      skipCoverLetter: options.skipCoverLetter,
+    });
 
-    const needsArtifacts =
-      !output.resumeTex || (!options.skipCoverLetter && !output.coverLetterTex);
-    if (needsArtifacts) {
-      try {
-        const artifacts = await agent.listArtifacts();
-        const extras: string[] = [];
-        for (const artifact of artifacts) {
-          const normalized = artifact.path.replace(/\\/g, "/");
-          if (!/\.(tex|txt|md)$/i.test(normalized)) continue;
-          if (/template/i.test(normalized)) continue;
-          if (/(^|\/)profile\//i.test(normalized)) continue;
-          const buffer = await agent.downloadArtifact(artifact.path);
-          extras.push(buffer.toString("utf8"));
-        }
-        if (extras.length > 0) {
-          output = parseAgentOutput(`${raw}\n\n${extras.join("\n\n")}`, {
-            skipCoverLetter: options.skipCoverLetter,
-          });
-        }
-      } catch {
-        // Artifacts are optional; the final assistant text is the source of truth.
-      }
-    }
     if (!output.resumeTex) {
-      throw new Error(
+      throw new TailoringError(
         "The cloud agent finished but did not return a complete Overleaf resume. Try again with a shorter job description.",
+        true,
       );
     }
     if (!options.skipCoverLetter && !output.coverLetterTex) {
-      throw new Error(
+      throw new TailoringError(
         "The cloud agent finished but did not return a complete Overleaf cover letter. Try again, or skip the cover letter.",
+        true,
       );
     }
 
-    onProgress({
-      type: "done",
-      output,
-      agentId: agent.agentId,
-      runId: result.id,
-    });
-    return {
-      ...output,
-      agentId: agent.agentId,
-      runId: result.id,
-    };
+    return { ...output, agentId: agent.agentId, runId: result.id };
   } catch (error) {
-    if (error instanceof CursorAgentError) {
-      const retryHint = error.isRetryable ? " This failure looks retryable." : "";
-      throw new Error(`Could not start the Cursor cloud agent: ${error.message}.${retryHint}`);
+    throw wrapError(error);
+  } finally {
+    try {
+      agent.close();
+    } catch {
+      // Ignore close failures.
     }
-    throw error;
   }
 }
