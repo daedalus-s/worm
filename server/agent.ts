@@ -34,7 +34,9 @@ const CATALOG_TTL_MS = 10 * 60 * 1000;
 
 export type ResolvedModel = { model: ModelSelection; label: string };
 
-type PriorityEntry = { id: string; preferHigh: boolean };
+type EffortPreference = "default" | "high" | "xhigh";
+
+type PriorityEntry = { id: string; effort: EffortPreference };
 
 let catalogCache: { at: number; items: ModelListItem[] } | null = null;
 
@@ -65,50 +67,80 @@ function findModel(catalog: ModelListItem[], id: string): ModelListItem | undefi
   );
 }
 
-function highVariantScore(displayName: string): number {
-  const name = displayName.toLowerCase();
-  if (/\bxhigh\b/.test(name)) return 50;
-  if (!/\bhigh\b/.test(name)) return 0;
-  // Prefer "Grok 4.6 High" over "Grok 4.6 High Fast" for high-priority runs.
-  return /\bfast\b/.test(name) ? 80 : 90;
+function variantEffort(variant: { displayName: string; params?: ModelParameterValue[] }): EffortPreference | "other" {
+  const effort = variant.params?.find(
+    (param) => param.id === "reasoning_effort" || param.id === "effort",
+  );
+  if (effort?.value === "xhigh") return "xhigh";
+  if (effort?.value === "high") return "high";
+  const name = variant.displayName.toLowerCase();
+  if (/extra\s*high|\bxhigh\b/.test(name)) return "xhigh";
+  if (/\bhigh\b/.test(name)) return "high";
+  return "other";
+}
+
+function variantIsFast(variant: { displayName: string; params?: ModelParameterValue[] }): boolean {
+  const fast = variant.params?.find((param) => param.id === "fast");
+  if (fast) return fast.value === "true";
+  return /\bfast\b/.test(variant.displayName.toLowerCase());
+}
+
+function contextTokens(variant: { params?: ModelParameterValue[] }): number {
+  const context = variant.params?.find((param) => param.id === "context")?.value ?? "";
+  const match = /(\d+)/.exec(context);
+  return match ? Number(match[1]) : 0;
 }
 
 function pickVariant(
   model: ModelListItem,
-  preferHigh: boolean,
+  effort: EffortPreference,
 ): { params?: ModelParameterValue[]; label: string } {
   const variants = model.variants ?? [];
-  if (preferHigh && variants.length) {
-    let best = variants[0];
-    let bestScore = -1;
-    for (const variant of variants) {
-      const score = highVariantScore(variant.displayName);
-      if (score > bestScore) {
-        best = variant;
-        bestScore = score;
-      }
-    }
-    if (bestScore > 0) return { params: best.params, label: best.displayName };
+  if (effort !== "default" && variants.length) {
+    const matches = variants.filter((variant) => variantEffort(variant) === effort);
+    matches.sort((a, b) => {
+      const fastDelta = Number(variantIsFast(a)) - Number(variantIsFast(b));
+      if (fastDelta !== 0) return fastDelta;
+      return contextTokens(b) - contextTokens(a);
+    });
+    const best = matches[0];
+    if (best) return { params: best.params, label: best.displayName };
   }
 
   const fallback = variants.find((variant) => variant.isDefault) ?? variants[0];
-  if (fallback) return { params: fallback.params, label: fallback.displayName };
-
-  if (preferHigh) {
-    const effort = model.parameters?.find((parameter) => parameter.id === "effort");
-    const high = effort?.values.find((value) => value.value === "high");
-    const fast = model.parameters?.find((parameter) => parameter.id === "fast");
-    const params: ModelParameterValue[] = [];
-    if (high) params.push({ id: "effort", value: high.value });
-    const fastTrue = fast?.values.find((value) => value.value === "true");
-    if (fastTrue) params.push({ id: "fast", value: fastTrue.value });
-    if (params.length) return { params, label: `${model.displayName || model.id} High` };
+  if (effort === "default" && fallback) {
+    return { params: fallback.params, label: fallback.displayName };
   }
 
+  if (effort !== "default") {
+    const effortParam = model.parameters?.find(
+      (parameter) => parameter.id === "reasoning_effort" || parameter.id === "effort",
+    );
+    const wanted = effort === "xhigh" ? "xhigh" : "high";
+    const value = effortParam?.values.find((option) => option.value === wanted);
+    const fast = model.parameters?.find((parameter) => parameter.id === "fast");
+    const fastFalse = fast?.values.find((option) => option.value === "false");
+    const params: ModelParameterValue[] = [];
+    if (value && effortParam) params.push({ id: effortParam.id, value: value.value });
+    if (fastFalse) params.push({ id: "fast", value: fastFalse.value });
+    if (params.length) {
+      const label = effort === "xhigh" ? "Extra High" : "High";
+      return { params, label: `${model.displayName || model.id} ${label}` };
+    }
+  }
+
+  if (fallback) return { params: fallback.params, label: fallback.displayName };
   return { label: model.displayName || model.id };
 }
 
-/** "grok-4.6:high,composer-2.5" -> ordered entries. */
+function parseEffortFlag(flag: string | undefined): EffortPreference {
+  const value = flag?.trim().toLowerCase();
+  if (value === "xhigh" || value === "extra" || value === "extra-high") return "xhigh";
+  if (value === "high") return "high";
+  return "default";
+}
+
+/** "grok-4.7:xhigh,composer-2.5" -> ordered entries. */
 export function parsePriorityList(value: string): PriorityEntry[] {
   return value
     .split(",")
@@ -116,7 +148,7 @@ export function parsePriorityList(value: string): PriorityEntry[] {
     .filter(Boolean)
     .map((part) => {
       const [id, flag] = part.split(":");
-      return { id: id.trim(), preferHigh: flag?.trim().toLowerCase() === "high" };
+      return { id: id.trim(), effort: parseEffortFlag(flag) };
     });
 }
 
@@ -128,8 +160,9 @@ function priorityList(highPriority: boolean): PriorityEntry[] {
   }
   const configured = env.CURSOR_HIGH_PRIORITY_MODELS?.trim();
   if (configured) return parsePriorityList(configured);
-  const legacy = env.CURSOR_HIGH_PRIORITY_MODEL?.trim() || "grok-4.6";
-  return parsePriorityList(`${legacy}:high,grok-4.5:high,${base}`);
+  const legacy = env.CURSOR_HIGH_PRIORITY_MODEL?.trim();
+  if (legacy) return parsePriorityList(`${legacy}:xhigh`);
+  return parsePriorityList(`grok-4.7:xhigh,grok-4.6:xhigh,${base}`);
 }
 
 /** Pure selection over a catalog: the first priority entry the catalog has wins. */
@@ -140,7 +173,7 @@ export function selectModel(
   for (const [index, entry] of entries.entries()) {
     const found = findModel(catalog, entry.id);
     if (!found) continue;
-    const picked = pickVariant(found, entry.preferHigh);
+    const picked = pickVariant(found, entry.effort);
     return {
       model: {
         id: found.id,

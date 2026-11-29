@@ -57,15 +57,65 @@ describe("extractOutput", () => {
 
 describe("model priority", () => {
   it("parses priority lists", () => {
-    expect(parsePriorityList("grok-4.6:high, composer-2.5")).toEqual([
-      { id: "grok-4.6", preferHigh: true },
-      { id: "composer-2.5", preferHigh: false },
+    expect(parsePriorityList("grok-4.7:xhigh, composer-2.5")).toEqual([
+      { id: "grok-4.7", effort: "xhigh" },
+      { id: "composer-2.5", effort: "default" },
+    ]);
+  });
+
+  it("picks Grok 4.7 Extra High, not the Fast or High variants", () => {
+    const catalog = [
+      {
+        id: "grok-4.7",
+        displayName: "Grok 4.7",
+        variants: [
+          {
+            displayName: "Grok 4.7  High",
+            params: [
+              { id: "context", value: "500k" },
+              { id: "reasoning_effort", value: "high" },
+              { id: "fast", value: "false" },
+            ],
+          },
+          {
+            displayName: "Grok 4.7  Extra High",
+            params: [
+              { id: "context", value: "256k" },
+              { id: "reasoning_effort", value: "xhigh" },
+              { id: "fast", value: "false" },
+            ],
+          },
+          {
+            displayName: "Grok 4.7  Extra High Fast",
+            params: [
+              { id: "context", value: "500k" },
+              { id: "reasoning_effort", value: "xhigh" },
+              { id: "fast", value: "true" },
+            ],
+          },
+          {
+            displayName: "Grok 4.7  Extra High",
+            params: [
+              { id: "context", value: "500k" },
+              { id: "reasoning_effort", value: "xhigh" },
+              { id: "fast", value: "false" },
+            ],
+          },
+        ],
+      },
+    ] as never;
+    const picked = selectModel(catalog, parsePriorityList("grok-4.7:xhigh"));
+    expect(picked?.label).toBe("Grok 4.7  Extra High");
+    expect(picked?.model.params).toEqual([
+      { id: "context", value: "500k" },
+      { id: "reasoning_effort", value: "xhigh" },
+      { id: "fast", value: "false" },
     ]);
   });
 
   it("picks the first entry present in the catalog", () => {
     const catalog = [{ id: "composer-2.5", displayName: "Composer" }] as never;
-    const picked = selectModel(catalog, parsePriorityList("grok-4.6:high,composer-2.5"));
+    const picked = selectModel(catalog, parsePriorityList("grok-4.7:xhigh,composer-2.5"));
     expect(picked?.model.id).toBe("composer-2.5");
     expect(picked?.label).toContain("fallback");
   });
