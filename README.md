@@ -144,7 +144,7 @@ To stop Worm later, click the PowerShell or Terminal window and press `Ctrl+C`. 
 1. Open [http://localhost:3000](http://localhost:3000).
 2. Paste the full job description.
 3. Type the **company** and **role** if you know them. This helps the tracker later.
-4. Check **High priority** if this application matters more. That uses Grok 4.6 High when your Cursor account has it. Leave it unchecked for a normal Composer 2.5 run.
+4. Check **High priority** if this application matters more. That uses Grok 4.7 Extra High when your Cursor account has it. Leave it unchecked for a normal Composer 2.5 run.
 5. Check **Skip cover letter** if you only want a resume.
 6. Click **Write Overleaf resume + cover letter** (or **Write Overleaf resume** if you skipped the letter).
 7. Wait. This can take a few minutes. Runs happen in the background, so a refresh does not lose your work: reopen the page or the **Runs** tab to reconnect. When it finishes, Worm plays a short chime and shows the text. Use **Cancel run** to stop one.
@@ -218,7 +218,7 @@ The writing rules live in `profile/AGENT_INSTRUCTIONS.md`. Worm may rephrase you
 ### Model and concurrency settings
 
 - `CURSOR_MODEL_PRIORITY` — ordered model ids for normal runs, for example `composer-2.5`.
-- `CURSOR_HIGH_PRIORITY_MODELS` — ordered list for **High priority** runs, for example `grok-4.6:high,grok-4.5:high,composer-2.5`. The first one found in your Cursor model catalog is used; `:high` asks for the High variant.
+- `CURSOR_HIGH_PRIORITY_MODELS` — ordered list for **High priority** runs, for example `grok-4.7:xhigh,grok-4.6:xhigh,composer-2.5`. The first one found in your Cursor model catalog is used. `:xhigh` asks for Extra High with Fast off; `:high` asks for High.
 - `WORM_MAX_CONCURRENT_RUNS` — how many cloud runs may go at once (default 2).
 - `WORM_DATA_DIR` — where `worm.db` is stored (default `./data`).
 
