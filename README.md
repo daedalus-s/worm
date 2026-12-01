@@ -210,7 +210,8 @@ Most people can leave those blank.
 
 The writing rules live in `profile/AGENT_INSTRUCTIONS.md`. Worm may rephrase your real experience so it matches the job posting. It should not invent employers, dates, or numbers.
 
-- `profile/resume-template.tex` — master resume
+- `profile/master-resume.tex` — long-form master resume; the main source of facts, projects, and certifications
+- `profile/resume-template.tex` — resume layout that each tailored resume is written in
 - `profile/cover-letter-template.tex` — cover letter starting point
 - `profile/EXPERIENCE.md` — jobs, projects, and GitHub work
 - `profile/LINKS.md` — LinkedIn, Medium, GitHub, YouTube, and certificate links

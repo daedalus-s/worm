@@ -16,6 +16,7 @@ export function loadProfileBundle(options?: { skipCoverLetter?: boolean }): stri
   const instructions = readProfile("AGENT_INSTRUCTIONS.md");
   const links = readProfile("LINKS.md");
   const experience = readProfile("EXPERIENCE.md");
+  const masterResume = readProfile("master-resume.tex");
   const resumeTemplate = readProfile("resume-template.tex");
   const coverTemplate = options?.skipCoverLetter ? "" : readProfile("cover-letter-template.tex");
 
@@ -25,10 +26,15 @@ export function loadProfileBundle(options?: { skipCoverLetter?: boolean }): stri
     "## Canonical links",
     links,
     "",
+    "## Master resume: primary content source (master-resume.tex)",
+    "```latex",
+    masterResume,
+    "```",
+    "",
     "## Experience corpus",
     experience,
     "",
-    "## Master Overleaf resume template (resume-template.tex)",
+    "## Overleaf resume layout template (resume-template.tex)",
     "```latex",
     resumeTemplate,
     "```",
@@ -51,8 +57,9 @@ function profilePointers(skipCoverLetter: boolean): string {
     "This repository is cloned in your workspace. Read these files before writing anything:",
     "- profile/AGENT_INSTRUCTIONS.md (rules, truth rules, output format)",
     "- profile/LINKS.md (canonical links)",
+    "- profile/master-resume.tex (master resume: primary content source)",
     "- profile/EXPERIENCE.md (experience corpus)",
-    "- profile/resume-template.tex (master Overleaf resume template)",
+    "- profile/resume-template.tex (Overleaf resume layout template)",
     ...(skipCoverLetter ? [] : ["- profile/cover-letter-template.tex (cover letter template)"]),
   ].join("\n");
 }

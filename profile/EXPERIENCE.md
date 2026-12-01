@@ -1,6 +1,6 @@
 # Experience corpus for tailored resumes
 
-Canonical employment dates, titles, and bullets come from `resume-template.tex`. Prefer those over LinkedIn when they conflict. LinkedIn and GitHub add color, extra internships, and project names you may surface only when they are truthful and relevant.
+Canonical employment dates, titles, bullets, certifications, client engagements, and projects come from `master-resume.tex`. Prefer those over LinkedIn when they conflict. LinkedIn and GitHub add color, extra internships, and project names you may surface only when they are truthful and relevant.
 
 Do not invent employers, titles, dates, customers, revenue, uptime, or percentages. You may rephrase existing bullets so job-description keywords appear naturally.
 
@@ -177,7 +177,7 @@ Channel: https://www.youtube.com/@sreenikethaathreya7555 (author name Sreeniketh
 
 ## LinkedIn (public profile notes)
 
-https://www.linkedin.com/in/sreeniketh-aathreya-16800b122/ — headline “Solutions Architect | AI Labs Lead @ Hatchworks AI”; Reston, VA; ~1,600 followers. About text is stale relative to HatchWorks (still mentions i-Link / just-graduated Rutgers); prefer resume-template dates and HatchWorks title.
+https://www.linkedin.com/in/sreeniketh-aathreya-16800b122/ — headline “Solutions Architect | AI Labs Lead @ Hatchworks AI”; Reston, VA; ~1,600 followers. About text is stale relative to HatchWorks (still mentions i-Link / just-graduated Rutgers); prefer master-resume dates and HatchWorks title.
 
 Verified original posts to cite as talking points (not extra jobs):
 
@@ -187,7 +187,7 @@ Verified original posts to cite as talking points (not extra jobs):
 - Dota 2 MCP “Vibecode” launch (Jul 2025): TypeScript, Claude Desktop, OpenDota, GitHub, Medium, YouTube.
 - Reposts of HatchWorks GenDD / Google ADK production lessons (parallel tool calls, schema enforcement). Use as familiarity with HatchWorks public messaging, not as personal metrics.
 
-LinkedIn internships and certs: see Education / Additional internships and LINKS.md. Prefer resume-template employment dates over LinkedIn when they differ (i-Link Dec 2024–Nov 2025 on the resume vs Jun 2024–Nov 2025 on LinkedIn).
+LinkedIn internships and certs: see Education / Additional internships and LINKS.md. Prefer master-resume employment dates over LinkedIn when they differ (i-Link Dec 2024–Nov 2025 on the resume vs Jun 2024–Nov 2025 on LinkedIn).
 
 ## Skills inventory (reorder to match the JD; do not add skills that are not listed here)
 
